@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071012">
+  <title>雾匣 · 3D 交互实验</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23071012'/%3E%3Cpath d='M14 25 32 16l18 9v22l-18 9-18-9V25Z' fill='none' stroke='%23bfa16a' stroke-width='3'/%3E%3Cpath d='m14 25 18 9 18-9M32 34v22' fill='none' stroke='%23bfa16a' stroke-width='3'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --night: #071012;
+      --surface: #0d191b;
+      --brass: #bfa16a;
+      --brass-light: #ddc58f;
+      --mist: #d9eee8;
+      --paper: #e7ece7;
+      --muted: #94a29c;
+      --line: rgba(191, 161, 106, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100%;
+      background: var(--night);
+    }
+
+    body {
+      color: var(--paper);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button { font: inherit; }
+
+    button:focus-visible, canvas:focus-visible {
+      outline: 2px solid var(--brass-light);
+      outline-offset: 4px;
+    }
+
+    #app {
+      position: relative;
+      min-height: 100vh;
+      min-height: 100svh;
+      overflow: hidden;
+      isolation: isolate;
+      background:
+        radial-gradient(circle at 66% 40%, rgba(56, 91, 85, 0.19), transparent 38%),
+        radial-gradient(circle at 12% 88%, rgba(191, 161, 106, 0.07), transparent 32%),
+        var(--night);
+    }
+
+    .grain {
+      position: absolute;
+      inset: 0;
+      z-index: 8;
+      pointer-events: none;
+      opacity: 0.045;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.7'/%3E%3C/svg%3E");
+      mix-blend-mode: soft-light;
+    }
+
+    .topbar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 20px;
+      pointer-events: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      flex: 0 0 auto;
+      color: var(--brass);
+      border: 1px solid var(--line);
+    }
+
+    .brand-name {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+    }
+
+    .brand-sub {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 34px;
+      padding: 0 12px;
+      color: #b7c3bd;
+      border: 1px solid rgba(231, 236, 231, 0.12);
+      border-radius: 999px;
+      background: rgba(7, 16, 18, 0.64);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--brass);
+      box-shadow: 0 0 10px rgba(191, 161, 106, 0.35);
+      transition: background 300ms ease;
+    }
+
+    .status[data-state="open"] .status-dot,
+    .status[data-state="opening"] .status-dot {
+      background: #b9ded4;
+      box-shadow: 0 0 10px rgba(185, 222, 212, 0.55);
+    }
+
+    .intro {
+      position: absolute;
+      top: 82px;
+      left: 20px;
+      right: 20px;
+      z-index: 4;
+      max-width: 350px;
+      pointer-events: none;
+    }
+
+    .intro h1 {
+      margin: 0;
+      color: var(--paper);
+      font-family: "Songti SC", "STSong", "SimSun", serif;
+      font-size: clamp(28px, 8vw, 42px);
+      font-weight: 500;
+      line-height: 1.28;
+      letter-spacing: 0.02em;
+      text-wrap: balance;
+    }
+
+    .intro p {
+      max-width: 290px;
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.75;
+    }
+
+    .scene {
+      position: absolute;
+      inset: 188px 0 128px;
+      z-index: 2;
+    }
+
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #scene-canvas:active { cursor: grabbing; }
+
+    .controls {
+      position: absolute;
+      left: 20px;
+      right: 20px;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .control-row {
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      gap: 9px;
+    }
+
+    .primary-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-width: 174px;
+      min-height: 52px;
+      padding: 0 24px;
+      color: #101716;
+      border: 1px solid var(--brass-light);
+      border-radius: 4px;
+      background: var(--brass);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 180ms ease, transform 180ms ease;
+    }
+
+    .primary-button:hover { background: var(--brass-light); }
+    .primary-button:active { transform: translateY(1px); }
+
+    .icon-button {
+      display: grid;
+      place-items: center;
+      width: 52px;
+      min-height: 52px;
+      padding: 0;
+      color: #b8c2bd;
+      border: 1px solid rgba(231, 236, 231, 0.18);
+      border-radius: 4px;
+      background: rgba(13, 25, 27, 0.8);
+      cursor: pointer;
+      transition: color 180ms ease, border-color 180ms ease;
+    }
+
+    .icon-button:hover {
+      color: var(--paper);
+      border-color: var(--line);
+    }
+
+    .hint {
+      margin: 0;
+      color: #7f8e88;
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: center;
+    }
+
+    .progress {
+      width: min(260px, 72vw);
+      height: 18px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 200ms ease, transform 200ms ease;
+      pointer-events: none;
+    }
+
+    .progress.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .progress-label {
+      display: block;
+      margin-bottom: 5px;
+      color: #9caaa4;
+      font-size: 11px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      height: 2px;
+      overflow: hidden;
+      background: rgba(231, 236, 231, 0.12);
+    }
+
+    .progress-fill {
+      width: 100%;
+      height: 100%;
+      background: var(--brass);
+      transform: scaleX(0);
+      transform-origin: left center;
+    }
+
+    .fallback {
+      position: absolute;
+      inset: 40% 20px auto;
+      z-index: 3;
+      display: none;
+      padding: 24px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 14px;
+      line-height: 1.8;
+      text-align: center;
+    }
+
+    @media (min-width: 768px) {
+      .topbar { padding: 26px 34px; }
+      .brand-mark { width: 42px; height: 42px; }
+      .brand-name { font-size: 16px; }
+
+      .intro {
+        top: 50%;
+        left: 6vw;
+        right: auto;
+        width: 310px;
+        transform: translateY(-62%);
+      }
+
+      .intro h1 { font-size: clamp(40px, 4.2vw, 58px); }
+      .intro p { margin-top: 20px; }
+      .scene { inset: 72px 0 92px 27%; }
+      .controls { bottom: 28px; }
+    }
+
+    @media (max-height: 650px) and (max-width: 767px) {
+      .intro { top: 70px; }
+      .intro h1 { font-size: 26px; }
+      .intro p { display: none; }
+      .scene { inset: 142px 0 112px; }
+      .hint { display: none; }
+      .controls { bottom: 12px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none">
+            <path d="M3.5 7.2 12 3l8.5 4.2v9.6L12 21l-8.5-4.2V7.2Z" stroke="currentColor" stroke-width="1.35"/>
+            <path d="m3.5 7.2 8.5 4.2 8.5-4.2M12 11.4V21" stroke="currentColor" stroke-width="1.35"/>
+          </svg>
+        </div>
+        <div>
+          <p class="brand-name">雾匣</p>
+          <p class="brand-sub">3D 交互实验 · 07</p>
+        </div>
+      </div>
+      <div class="status" id="status" data-state="closed">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text" role="status" aria-live="polite">已封存</span>
+      </div>
+    </header>
+
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">把一团雾，<br>收进一只盒子。</h1>
+      <p>开启黄铜雾匣，看雾团缓缓舒展；再次点击，让它循着来路回到盒中。</p>
+    </section>
+
+    <div class="scene" id="scene">
+      <canvas id="scene-canvas" tabindex="0" role="img" aria-label="可交互的三维金属盒。拖动旋转，滚轮或双指缩放，方向键调整视角，点击盒体开合。"></canvas>
+    </div>
+
+    <div class="fallback" id="fallback" role="alert">
+      当前浏览器未能启动 3D 场景。请确认网络可访问，并使用支持 WebGL 的新版浏览器打开此文件。
+    </div>
+
+    <div class="controls">
+      <div class="progress" id="progress" aria-hidden="true">
+        <span class="progress-label" id="progress-label">释放 0%</span>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+      <div class="control-row">
+        <button class="primary-button" id="toggle-button" type="button">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 9.5h16v10H4v-10Zm-1-5h18v5H3v-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M9 4.5V2.8h6v1.7M10 13h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span id="button-text">打开雾匣</span>
+        </button>
+        <button class="icon-button" id="reset-button" type="button" aria-label="复位观察视角" title="复位观察视角">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4.7 8.3A8 8 0 1 1 4 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M4.7 3.8v4.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+      <p class="hint">拖动旋转 · 滚轮缩放 · 点击盒体也可开合</p>
+    </div>
+    <div class="grain" aria-hidden="true"></div>
+  </main>
+
+  <script src="vendor/three.min.js"></script>
+  <script>
+    (() => {
+      const container = document.getElementById('scene');
+      const canvas = document.getElementById('scene-canvas');
+      const fallback = document.getElementById('fallback');
+      const toggleButton = document.getElementById('toggle-button');
+      const resetButton = document.getElementById('reset-button');
+      const buttonText = document.getElementById('button-text');
+      const status = document.getElementById('status');
+      const statusText = document.getElementById('status-text');
+      const progress = document.getElementById('progress');
+      const progressLabel = document.getElementById('progress-label');
+      const progressFill = document.getElementById('progress-fill');
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      function showFallback() {
+        fallback.style.display = 'block';
+        canvas.style.display = 'none';
+        toggleButton.disabled = true;
+        resetButton.disabled = true;
+        buttonText.textContent = '场景未启动';
+        statusText.textContent = '无法启动';
+      }
+
+      if (!window.THREE) {
+        showFallback();
+        return;
+      }
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      } catch (error) {
+        showFallback();
+        return;
+      }
+
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.5 : 2));
+      renderer.setClearColor(0x071012, 0);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x071012, 0.026);
+
+      const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 80);
+      const cameraTarget = new THREE.Vector3(0, 2.05, 0);
+      let yaw = 0.72;
+      let pitch = 0.42;
+      let radius = 9.4;
+      let userAdjustedCamera = false;
+
+      function updateCamera() {
+        const horizontal = radius * Math.cos(pitch);
+        camera.position.set(
+          cameraTarget.x + horizontal * Math.sin(yaw),
+          cameraTarget.y + radius * Math.sin(pitch),
+          cameraTarget.z + horizontal * Math.cos(yaw)
+        );
+        camera.lookAt(cameraTarget);
+      }
+
+      const hemi = new THREE.HemisphereLight(0xc3ddd5, 0x061012, 1.45);
+      scene.add(hemi);
+
+      const keyLight = new THREE.DirectionalLight(0xffe3b5, 3.4);
+      keyLight.position.set(-4.5, 7.5, 5.5);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.left = -7;
+      keyLight.shadow.camera.right = 7;
+      keyLight.shadow.camera.top = 8;
+      keyLight.shadow.camera.bottom = -5;
+      keyLight.shadow.camera.near = 0.5;
+      keyLight.shadow.camera.far = 24;
+      keyLight.shadow.bias = -0.0004;
+      scene.add(keyLight);
+
+      const rimLight = new THREE.SpotLight(0x8fc8bd, 20, 18, Math.PI / 5, 0.7, 1.5);
+      rimLight.position.set(4, 5, -5);
+      rimLight.target.position.set(0, 1.8, 0);
+      scene.add(rimLight, rimLight.target);
+
+      const frontFill = new THREE.PointLight(0xd8b97c, 5, 10, 2);
+      frontFill.position.set(-3, 2.2, 4);
+      scene.add(frontFill);
+
+      const floorMaterial = new THREE.MeshStandardMaterial({
+        color: 0x081315,
+        roughness: 0.96,
+        metalness: 0.04
+      });
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), floorMaterial);
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -0.015;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const ringMaterial = new THREE.MeshBasicMaterial({
+        color: 0xbfa16a,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const floorRing = new THREE.Mesh(new THREE.RingGeometry(3.45, 3.47, 96), ringMaterial);
+      floorRing.rotation.x = -Math.PI / 2;
+      floorRing.position.y = 0.003;
+      scene.add(floorRing);
+
+      const boxGroup = new THREE.Group();
+      scene.add(boxGroup);
+
+      const outerMaterial = new THREE.MeshStandardMaterial({
+        color: 0x172729,
+        roughness: 0.38,
+        metalness: 0.68
+      });
+      const innerMaterial = new THREE.MeshStandardMaterial({
+        color: 0x071012,
+        roughness: 0.6,
+        metalness: 0.28
+      });
+      const brassMaterial = new THREE.MeshStandardMaterial({
+        color: 0xa88b56,
+        roughness: 0.3,
+        metalness: 0.9
+      });
+      const darkBrassMaterial = new THREE.MeshStandardMaterial({
+        color: 0x5d4c31,
+        roughness: 0.46,
+        metalness: 0.84
+      });
+      const glowMaterial = new THREE.MeshStandardMaterial({
+        color: 0x17332f,
+        emissive: 0x86c7b8,
+        emissiveIntensity: 0.12,
+        roughness: 0.65,
+        metalness: 0.12
+      });
+
+      const W = 3.6;
+      const D = 2.6;
+      const BASE = 0.24;
+      const WALL_H = 1.45;
+      const TOP = BASE + WALL_H;
+
+      function addMesh(geometry, material, x, y, z, parent = boxGroup) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        return mesh;
+      }
+
+      addMesh(new THREE.BoxGeometry(W, BASE, D), outerMaterial, 0, BASE / 2, 0);
+      addMesh(new THREE.BoxGeometry(W - 0.26, 0.06, D - 0.26), glowMaterial, 0, BASE + 0.02, 0);
+      addMesh(new THREE.BoxGeometry(W, WALL_H, 0.16), outerMaterial, 0, BASE + WALL_H / 2, D / 2 - 0.08);
+      addMesh(new THREE.BoxGeometry(W, WALL_H, 0.16), outerMaterial, 0, BASE + WALL_H / 2, -D / 2 + 0.08);
+      addMesh(new THREE.BoxGeometry(0.16, WALL_H, D - 0.2), outerMaterial, W / 2 - 0.08, BASE + WALL_H / 2, 0);
+      addMesh(new THREE.BoxGeometry(0.16, WALL_H, D - 0.2), outerMaterial, -W / 2 + 0.08, BASE + WALL_H / 2, 0);
+
+      addMesh(new THREE.BoxGeometry(W + 0.08, 0.075, 0.075), brassMaterial, 0, TOP, D / 2);
+      addMesh(new THREE.BoxGeometry(W + 0.08, 0.075, 0.075), brassMaterial, 0, TOP, -D / 2);
+      addMesh(new THREE.BoxGeometry(0.075, 0.075, D), brassMaterial, W / 2, TOP, 0);
+      addMesh(new THREE.BoxGeometry(0.075, 0.075, D), brassMaterial, -W / 2, TOP, 0);
+
+      for (const x of [-1, 1]) {
+        for (const z of [-1, 1]) {
+          addMesh(
+            new THREE.BoxGeometry(0.085, WALL_H, 0.085),
+            darkBrassMaterial,
+            x * (W / 2 - 0.035),
+            BASE + WALL_H / 2,
+            z * (D / 2 - 0.035)
+          );
+        }
+      }
+
+      addMesh(new THREE.BoxGeometry(W + 0.1, 0.075, 0.075), darkBrassMaterial, 0, 0.12, D / 2 + 0.015);
+      addMesh(new THREE.BoxGeometry(1.12, 0.46, 0.055), brassMaterial, 0, 0.98, D / 2 + 0.025);
+      addMesh(new THREE.BoxGeometry(0.98, 0.32, 0.06), innerMaterial, 0, 0.98, D / 2 + 0.055);
+
+      const labelCanvas = document.createElement('canvas');
+      labelCanvas.width = 512;
+      labelCanvas.height = 160;
+      const labelContext = labelCanvas.getContext('2d');
+      labelContext.clearRect(0, 0, 512, 160);
+      labelContext.fillStyle = '#c8b17d';
+      labelContext.font = '42px Georgia, serif';
+      labelContext.textAlign = 'center';
+      labelContext.textBaseline = 'middle';
+      labelContext.fillText('M I S T   /   0 7', 256, 82);
+      const labelTexture = new THREE.CanvasTexture(labelCanvas);
+      labelTexture.colorSpace = THREE.SRGBColorSpace;
+      const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.86, 0.27),
+        new THREE.MeshBasicMaterial({ map: labelTexture, transparent: true, depthWrite: false })
+      );
+      label.position.set(0, 0.98, D / 2 + 0.09);
+      boxGroup.add(label);
+
+      const lidGroup = new THREE.Group();
+      lidGroup.position.set(0, TOP + 0.035, -D / 2);
+      boxGroup.add(lidGroup);
+
+      addMesh(new THREE.BoxGeometry(W + 0.16, 0.16, D + 0.16), outerMaterial, 0, 0.08, D / 2, lidGroup);
+      addMesh(new THREE.BoxGeometry(W - 0.18, 0.035, D - 0.18), innerMaterial, 0, -0.012, D / 2, lidGroup);
+      addMesh(new THREE.BoxGeometry(W + 0.18, 0.065, 0.065), brassMaterial, 0, 0.11, D + 0.045, lidGroup);
+      addMesh(new THREE.BoxGeometry(0.065, 0.065, D + 0.1), brassMaterial, W / 2 + 0.045, 0.11, D / 2, lidGroup);
+      addMesh(new THREE.BoxGeometry(0.065, 0.065, D + 0.1), brassMaterial, -W / 2 - 0.045, 0.11, D / 2, lidGroup);
+      addMesh(new THREE.BoxGeometry(1.35, 0.025, 0.74), darkBrassMaterial, 0, 0.175, D / 2, lidGroup);
+
+      const handle = addMesh(new THREE.TorusGeometry(0.26, 0.035, 10, 40), brassMaterial, 0, 0.245, D / 2, lidGroup);
+      handle.rotation.x = Math.PI / 2;
+      addMesh(new THREE.CylinderGeometry(0.065, 0.065, 0.075, 20), brassMaterial, -0.26, 0.205, D / 2, lidGroup);
+      addMesh(new THREE.CylinderGeometry(0.065, 0.065, 0.075, 20), brassMaterial, 0.26, 0.205, D / 2, lidGroup);
+
+      const interiorLight = new THREE.PointLight(0xa6e0d2, 0, 6, 2);
+      interiorLight.position.set(0, 1.5, 0);
+      scene.add(interiorLight);
+
+      function mulberry32(seed) {
+        return function () {
+          let t = seed += 0x6D2B79F5;
+          t = Math.imul(t ^ t >>> 15, t | 1);
+          t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+          return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+      }
+
+      const random = mulberry32(70931);
+
+      function createFogTexture(seed) {
+        const rand = mulberry32(seed);
+        const size = 128;
+        const textureCanvas = document.createElement('canvas');
+        textureCanvas.width = size;
+        textureCanvas.height = size;
+        const ctx = textureCanvas.getContext('2d');
+        ctx.clearRect(0, 0, size, size);
+        ctx.globalCompositeOperation = 'lighter';
+
+        for (let i = 0; i < 34; i++) {
+          const x = 64 + (rand() - 0.5) * 72;
+          const y = 64 + (rand() - 0.5) * 72;
+          const r = 12 + rand() * 27;
+          const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
+          gradient.addColorStop(0, 'rgba(255,255,255,0.2)');
+          gradient.addColorStop(0.45, 'rgba(255,255,255,0.12)');
+          gradient.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = gradient;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
+
+        ctx.globalCompositeOperation = 'destination-in';
+        const mask = ctx.createRadialGradient(64, 64, 8, 64, 64, 63);
+        mask.addColorStop(0, 'rgba(255,255,255,1)');
+        mask.addColorStop(0.58, 'rgba(255,255,255,0.9)');
+        mask.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = mask;
+        ctx.fillRect(0, 0, size, size);
+
+        const texture = new THREE.CanvasTexture(textureCanvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        return texture;
+      }
+
+      const fogTextures = [
+        createFogTexture(31),
+        createFogTexture(73),
+        createFogTexture(127),
+        createFogTexture(191)
+      ];
+      const fogGroup = new THREE.Group();
+      scene.add(fogGroup);
+
+      const clusterCenters = [
+        new THREE.Vector3(-0.72, 2.55, 0.12),
+        new THREE.Vector3(0.62, 2.82, 0.22),
+        new THREE.Vector3(-0.08, 3.2, -0.26),
+        new THREE.Vector3(-0.48, 3.65, 0.08),
+        new THREE.Vector3(0.7, 3.52, -0.32)
+      ];
+      const particles = [];
+
+      for (let i = 0; i < 72; i++) {
+        const material = new THREE.SpriteMaterial({
+          map: fogTextures[i % fogTextures.length],
+          color: i % 5 === 0 ? 0xb8d9d1 : 0xe1eee9,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          depthTest: true,
+          rotation: random() * Math.PI * 2
+        });
+        const sprite = new THREE.Sprite(material);
+        const origin = new THREE.Vector3(
+          (random() - 0.5) * (W - 0.55),
+          1.03 + random() * 0.42,
+          (random() - 0.5) * (D - 0.5)
+        );
+        const center = clusterCenters[i % clusterCenters.length];
+        const destination = new THREE.Vector3(
+          center.x + (random() - 0.5) * 1.15,
+          center.y + (random() - 0.5) * 0.9,
+          center.z + (random() - 0.5) * 1.25
+        );
+        const baseScale = 0.78 + random() * 1.18;
+        sprite.position.copy(origin);
+        sprite.scale.setScalar(baseScale * 0.2);
+        fogGroup.add(sprite);
+        particles.push({
+          sprite,
+          origin,
+          destination,
+          baseScale,
+          maxOpacity: 0.13 + random() * 0.12,
+          phase: random() * Math.PI * 2,
+          driftSpeed: 0.2 + random() * 0.24,
+          spin: (random() - 0.5) * 0.035,
+          delay: random() * 0.9,
+          releaseSpeed: 0.38 + random() * 0.13,
+          recallSpeed: 0.2 + random() * 0.055,
+          p: 0
+        });
+      }
+
+      let mode = 'closed';
+      let modeElapsed = 0;
+      let lidTarget = 0;
+      let lidProgress = 0;
+      let mistTarget = 0;
+      let lastTime = performance.now();
+      let elapsed = 0;
+      let rafId = 0;
+
+      const modeCopy = {
+        closed: { status: '已封存', button: '打开雾匣' },
+        opening: { status: '正在释放', button: '收纳雾气' },
+        open: { status: '雾气弥漫', button: '收纳雾气' },
+        closing: { status: '正在收纳', button: '打开雾匣' }
+      };
+
+      function setMode(nextMode) {
+        mode = nextMode;
+        modeElapsed = 0;
+        status.dataset.state = nextMode;
+        statusText.textContent = modeCopy[nextMode].status;
+        buttonText.textContent = modeCopy[nextMode].button;
+        progress.classList.toggle('visible', nextMode === 'opening' || nextMode === 'closing');
+      }
+
+      function toggleBox() {
+        const shouldOpen = mode === 'closed' || mode === 'closing';
+        if (shouldOpen) {
+          mistTarget = 1;
+          lidTarget = 1;
+          setMode('opening');
+        } else {
+          mistTarget = 0;
+          lidTarget = 1;
+          setMode('closing');
+        }
+
+        if (reducedMotion) {
+          lidProgress = lidTarget;
+          for (const particle of particles) particle.p = mistTarget;
+          setMode(shouldOpen ? 'open' : 'closed');
+          if (!shouldOpen) lidProgress = 0;
+          updateScene(0);
+          renderer.render(scene, camera);
+        }
+      }
+
+      function smoothstep(min, max, value) {
+        const x = THREE.MathUtils.clamp((value - min) / (max - min), 0, 1);
+        return x * x * (3 - 2 * x);
+      }
+
+      function updateScene(dt) {
+        modeElapsed += dt;
+        elapsed += dt;
+
+        if (mode === 'closing') {
+          lidTarget = modeElapsed < 2.7 ? 1 : 0;
+        }
+
+        const lidEase = 1 - Math.exp(-dt * 2.65);
+        lidProgress += (lidTarget - lidProgress) * lidEase;
+        if (Math.abs(lidTarget - lidProgress) < 0.001) lidProgress = lidTarget;
+        lidGroup.rotation.x = -1.86 * lidProgress;
+
+        let totalP = 0;
+        for (const particle of particles) {
+          const canRelease = mistTarget === 1 && (modeElapsed >= particle.delay || particle.p > 0);
+          if (canRelease && particle.p < 1) {
+            particle.p = Math.min(1, particle.p + dt * particle.releaseSpeed);
+          } else if (mistTarget === 0 && particle.p > 0) {
+            particle.p = Math.max(0, particle.p - dt * particle.recallSpeed);
+          }
+
+          const p = particle.p;
+          const eased = 1 - Math.pow(1 - p, 3);
+          const driftAmount = reducedMotion ? 0 : p * p;
+          const phase = elapsed * particle.driftSpeed + particle.phase;
+          const arc = Math.sin(p * Math.PI) * 0.32;
+
+          particle.sprite.position.set(
+            THREE.MathUtils.lerp(particle.origin.x, particle.destination.x, eased) + Math.sin(phase) * 0.13 * driftAmount,
+            THREE.MathUtils.lerp(particle.origin.y, particle.destination.y, eased) + arc + Math.cos(phase * 0.83) * 0.09 * driftAmount,
+            THREE.MathUtils.lerp(particle.origin.z, particle.destination.z, eased) + Math.sin(phase * 0.71) * 0.12 * driftAmount
+          );
+
+          const scale = particle.baseScale * (0.2 + eased * 0.8);
+          particle.sprite.scale.set(scale, scale * (0.86 + p * 0.14), 1);
+          particle.sprite.material.opacity = particle.maxOpacity * smoothstep(0, 0.24, p) * (0.9 + Math.sin(phase) * 0.1 * driftAmount);
+          particle.sprite.material.rotation += particle.spin * dt * driftAmount;
+          totalP += p;
+        }
+
+        const averageP = totalP / particles.length;
+        interiorLight.intensity = 0.25 + averageP * 7.5;
+        glowMaterial.emissiveIntensity = 0.12 + averageP * 0.72;
+
+        if (mode === 'opening' || mode === 'closing') {
+          const amount = mode === 'opening' ? averageP : 1 - averageP;
+          const percent = Math.round(THREE.MathUtils.clamp(amount, 0, 1) * 100);
+          progressLabel.textContent = (mode === 'opening' ? '释放 ' : '回收 ') + percent + '%';
+          progressFill.style.transform = 'scaleX(' + (percent / 100) + ')';
+        }
+
+        if (mode === 'opening' && averageP > 0.995 && lidProgress > 0.985) {
+          setMode('open');
+        } else if (mode === 'closing' && averageP < 0.005 && lidProgress < 0.01) {
+          setMode('closed');
+          progressFill.style.transform = 'scaleX(0)';
+        }
+      }
+
+      function animate(now) {
+        rafId = requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        updateScene(dt);
+        renderer.render(scene, camera);
+      }
+
+      function resize() {
+        const width = Math.max(1, container.clientWidth);
+        const height = Math.max(1, container.clientHeight);
+        renderer.setSize(width, height, false);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        if (!userAdjustedCamera) {
+          radius = window.innerWidth < 768 ? 10.4 : 9.4;
+          updateCamera();
+        }
+      }
+
+      function resetCamera() {
+        yaw = 0.72;
+        pitch = 0.42;
+        radius = window.innerWidth < 768 ? 10.4 : 9.4;
+        userAdjustedCamera = false;
+        updateCamera();
+      }
+
+      toggleButton.addEventListener('click', toggleBox);
+      resetButton.addEventListener('click', resetCamera);
+
+      let dragging = false;
+      let pointerId = null;
+      let startX = 0;
+      let startY = 0;
+      let previousX = 0;
+      let previousY = 0;
+      let dragDistance = 0;
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+
+      canvas.addEventListener('pointerdown', (event) => {
+        dragging = true;
+        pointerId = event.pointerId;
+        startX = previousX = event.clientX;
+        startY = previousY = event.clientY;
+        dragDistance = 0;
+        canvas.setPointerCapture(event.pointerId);
+      });
+
+      canvas.addEventListener('pointermove', (event) => {
+        if (!dragging || event.pointerId !== pointerId) return;
+        const dx = event.clientX - previousX;
+        const dy = event.clientY - previousY;
+        previousX = event.clientX;
+        previousY = event.clientY;
+        dragDistance = Math.hypot(event.clientX - startX, event.clientY - startY);
+        if (dragDistance > 3) {
+          yaw -= dx * 0.005;
+          pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, 0.18, 0.82);
+          userAdjustedCamera = true;
+          updateCamera();
+        }
+      });
+
+      canvas.addEventListener('pointerup', (event) => {
+        if (!dragging || event.pointerId !== pointerId) return;
+        dragging = false;
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        if (dragDistance <= 5) {
+          const rect = canvas.getBoundingClientRect();
+          pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+          pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointer, camera);
+          if (raycaster.intersectObjects(boxGroup.children, true).length > 0) toggleBox();
+        }
+      });
+
+      canvas.addEventListener('pointercancel', () => {
+        dragging = false;
+        pointerId = null;
+      });
+
+      canvas.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        radius = THREE.MathUtils.clamp(radius * Math.exp(event.deltaY * 0.001), 7.2, 12.8);
+        userAdjustedCamera = true;
+        updateCamera();
+      }, { passive: false });
+
+      canvas.addEventListener('keydown', (event) => {
+        const key = event.key;
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', 'r', 'R'].includes(key)) {
+          event.preventDefault();
+        }
+        if (key === 'ArrowLeft') yaw -= 0.08;
+        if (key === 'ArrowRight') yaw += 0.08;
+        if (key === 'ArrowUp') pitch = Math.min(0.82, pitch + 0.05);
+        if (key === 'ArrowDown') pitch = Math.max(0.18, pitch - 0.05);
+        if (key === '+' || key === '=') radius = Math.max(7.2, radius - 0.35);
+        if (key === '-') radius = Math.min(12.8, radius + 0.35);
+        if (key === 'r' || key === 'R') resetCamera();
+        if (key.startsWith('Arrow') || key === '+' || key === '=' || key === '-') {
+          userAdjustedCamera = true;
+          updateCamera();
+        }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        } else if (!rafId) {
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(animate);
+        }
+      });
+
+      const resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(container);
+      resize();
+      updateCamera();
+      updateScene(0);
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

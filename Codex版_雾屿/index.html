@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e8ece9">
+  <title>雾屿 · 雾气收纳盒</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/three.min.js"></script>
+  <script defer src="vendor/lucide.min.js"></script>
+  <script defer src="timeline.js"></script>
+  <script defer src="mist.js"></script>
+  <script defer src="scene.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main id="experience" data-state="closed">
+    <div id="stage" aria-label="金属雾气收纳盒的三维场景"></div>
+
+    <header class="header">
+      <a class="brand" href="./index.html" aria-label="雾屿首页">
+        <i data-lucide="box" aria-hidden="true"></i>
+        <span>雾屿<span class="brand-english">MIST ARCHIVE</span></span>
+      </a>
+      <div class="header-tools">
+        <button id="fullscreen" class="icon-button" type="button" aria-label="进入全屏" data-tooltip="全屏">
+          <i data-lucide="maximize" aria-hidden="true"></i>
+        </button>
+        <button id="settings-toggle" class="icon-button" type="button" aria-label="雾气设置" aria-expanded="false" aria-controls="settings" data-tooltip="雾气设置">
+          <i data-lucide="sliders-horizontal" aria-hidden="true"></i>
+        </button>
+      </div>
+    </header>
+
+    <section class="object-title" aria-labelledby="title">
+      <p class="eyebrow"><span class="eyebrow-line"></span> OBJECT NO. 001</p>
+      <h1 id="title">雾气收纳盒</h1>
+      <p class="object-subtitle">一盒轻盈，一刻留白。</p>
+    </section>
+
+    <div class="object-info" aria-hidden="true">
+      <span class="info-rule"></span>
+      <span class="info-caption">MATERIAL</span>
+      <span class="info-value">拉丝金属 <span>/</span> 流动薄雾</span>
+    </div>
+
+    <aside id="settings" class="settings" role="dialog" aria-labelledby="settings-title" hidden>
+      <div class="settings-header">
+        <h2 id="settings-title">雾气设置</h2>
+        <button id="settings-close" class="icon-button small" type="button" aria-label="关闭设置" data-tooltip="关闭">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="setting-row">
+        <label for="density">雾气浓度</label>
+        <output id="density-value" for="density">100%</output>
+      </div>
+      <input id="density" type="range" min="55" max="150" step="5" value="100" aria-label="雾气浓度">
+      <div class="color-setting">
+        <span id="color-label">雾气颜色</span>
+        <div class="swatches" role="group" aria-labelledby="color-label">
+          <button type="button" class="swatch selected" data-color="white" aria-label="柔白" aria-pressed="true" data-tooltip="柔白"><span style="--swatch:#f4f7f4"></span><i data-lucide="check" aria-hidden="true"></i></button>
+          <button type="button" class="swatch" data-color="mint" aria-label="浅薄荷" aria-pressed="false" data-tooltip="浅薄荷"><span style="--swatch:#bce2cf"></span><i data-lucide="check" aria-hidden="true"></i></button>
+          <button type="button" class="swatch" data-color="blue" aria-label="冰蓝" aria-pressed="false" data-tooltip="冰蓝"><span style="--swatch:#bad8ef"></span><i data-lucide="check" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <div class="setting-row rotation-row">
+        <label for="auto-rotate">自动旋转</label>
+        <input class="switch" id="auto-rotate" type="checkbox" role="switch">
+      </div>
+    </aside>
+
+    <div class="loading" id="loading"><span class="loading-mark"></span><span>正在准备雾气</span></div>
+    <div class="error-message" id="error" role="alert" hidden>
+      <i data-lucide="monitor-x" aria-hidden="true"></i>
+      <h2>三维场景暂不可用</h2>
+      <p id="error-detail">请使用支持 WebGL 的浏览器，并开启硬件加速后重新打开。</p>
+      <button type="button" id="reload">重新加载</button>
+    </div>
+
+    <section class="interaction" aria-label="盒子控制">
+      <div class="status" role="status" aria-live="polite" aria-atomic="true"><span id="status-dot"></span><span id="status-text">已收纳</span></div>
+      <div class="action-group">
+        <button id="main-action" class="primary-button" type="button" disabled>
+          <span id="action-icon"><i data-lucide="package-open" aria-hidden="true"></i></span>
+          <span id="action-label">打开盒子</span>
+          <span class="button-arrow" aria-hidden="true"><i data-lucide="arrow-up-right"></i></span>
+        </button>
+        <span class="control-divider"></span>
+        <button id="reset-view" class="icon-button reset-button" type="button" aria-label="重置视角" data-tooltip="重置视角" disabled><i data-lucide="rotate-ccw" aria-hidden="true"></i></button>
+      </div>
+      <div class="phase-track" aria-hidden="true"><span id="phase-progress"></span></div>
+    </section>
+
+    <footer class="footer"><span>A LITTLE SPACE FOR NOTHING.</span><span class="footer-right"><span class="footer-dot"></span> MIST BOX <span class="footer-index">/ 001</span></span></footer>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </main>
+</body>
+</html>

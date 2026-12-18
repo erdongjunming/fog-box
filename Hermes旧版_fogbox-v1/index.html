@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>雾匣 · Fog Casket</title>
+<style>
+  :root {
+    --ink: #e8e2d4;
+    --ink-dim: rgba(232, 226, 212, 0.42);
+    --accent: #b9a1ff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05060c; }
+  body {
+    font-family: Georgia, "Times New Roman", "Songti SC", "STSong", "SimSun", serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas { display: block; position: fixed; inset: 0; }
+
+  /* 左上：标题 */
+  #title {
+    position: fixed; top: 34px; left: 40px; z-index: 10;
+    display: flex; align-items: flex-start; gap: 18px;
+    pointer-events: none;
+  }
+  #title .vertical {
+    writing-mode: vertical-rl;
+    font-size: 34px; letter-spacing: 14px; line-height: 1;
+    color: var(--ink);
+    text-shadow: 0 0 24px rgba(185, 161, 255, 0.35);
+    animation: breathe 6s ease-in-out infinite;
+  }
+  #title .latin {
+    writing-mode: vertical-rl; transform: rotate(180deg);
+    font-size: 10px; letter-spacing: 6px; color: var(--ink-dim);
+    padding-top: 4px;
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 0.9; }
+    50% { opacity: 0.62; }
+  }
+
+  /* 底部：状态提示 */
+  #hint {
+    position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%);
+    z-index: 10; text-align: center; pointer-events: none;
+    font-size: 13px; letter-spacing: 8px; color: var(--ink-dim);
+    text-indent: 8px; /* 抵消末字间距，保持视觉居中 */
+    transition: color 0.6s, text-shadow 0.6s, letter-spacing 0.6s;
+    white-space: nowrap;
+  }
+  #hint.live { color: var(--ink); text-shadow: 0 0 18px rgba(185, 161, 255, 0.55); }
+  #hint.fade { animation: hintFade 0.45s ease both; }
+  @keyframes hintFade {
+    from { opacity: 0; transform: translateX(-50%) translateY(6px); }
+    to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+  }
+
+  /* 右下：操作说明 */
+  #note {
+    position: fixed; bottom: 44px; right: 40px; z-index: 10;
+    font-size: 10px; letter-spacing: 4px; color: rgba(232, 226, 212, 0.25);
+    pointer-events: none;
+  }
+  @media (max-width: 640px) {
+    #title { top: 24px; left: 22px; gap: 10px; }
+    #title .vertical { font-size: 26px; letter-spacing: 10px; }
+    #hint { bottom: 34px; font-size: 11px; letter-spacing: 5px; text-indent: 5px; }
+    #note { display: none; }
+  }
+
+  /* 暗角 */
+  #vignette {
+    position: fixed; inset: 0; z-index: 5; pointer-events: none;
+    background: radial-gradient(ellipse 75% 70% at 50% 42%,
+      transparent 55%, rgba(2, 3, 8, 0.55) 100%);
+  }
+</style>
+</head>
+<body>
+<div id="title">
+  <div class="vertical">雾匣</div>
+  <div class="latin">FOG CASKET</div>
+</div>
+<div id="hint">轻触匣身 · 启封</div>
+<div id="note">拖拽旋转 · 滚轮缩放</div>
+<div id="vignette"></div>
+
+<script src="vendor/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ================= 常量 ================= */
+  var FOG_N      = 900;     // 雾粒子数
+  var BOX_HALF   = 1.0;     // 盒子半边长
+  var LID_OPEN   = -2.05;   // 开盖角度（向后翻 ~117°）
+  var FOG_CY     = 2.55;    // 雾团中心高度
+  var OUT_DUR    = 1.8;     // 涌出动画时长
+  var CURVE_DUR  = 1.5;     // 单粒子吸入时长
+  var SAMPLES    = 48;      // 曲线预采样点数
+
+  var state = 'closed';     // closed | opening | open | collecting | closing
+  var stateT = 0;           // 当前状态已运行时间
+
+  /* ================= 基础设施 ================= */
+  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.useLegacyLights = true;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x06070f);
+  scene.fog = new THREE.FogExp2(0x06070f, 0.035);
+
+  var camera = new THREE.PerspectiveCamera(
+    45, window.innerWidth / window.innerHeight, 0.1, 60);
+
+  /* ================= 灯光 ================= */
+  scene.add(new THREE.HemisphereLight(0x2b2340, 0x0a0a12, 0.55));
+
+  var spot = new THREE.SpotLight(0xbac8ff, 2.4, 30, 0.55, 0.65, 1.2);
+  spot.position.set(3.2, 7.5, 2.5);
+  spot.target.position.set(0, 0.6, 0);
+  spot.castShadow = true;
+  spot.shadow.mapSize.set(1024, 1024);
+  spot.shadow.bias = -0.0004;
+  scene.add(spot, spot.target);
+
+  var coreLight = new THREE.PointLight(0x8f6cff, 0.15, 7, 2);
+  coreLight.position.set(0, 1.05, 0);
+  scene.add(coreLight);
+
+  /* ================= 地面与仪式圈 ================= */
+  var ground = new THREE.Mesh(
+    new THREE.CircleGeometry(9, 64),
+    new THREE.MeshStandardMaterial({ color: 0x0b0b12, roughness: 0.92, metalness: 0.06 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  [2.4, 2.62].forEach(function (r) {
+    var ring = new THREE.Mesh(
+      new THREE.TorusGeometry(r, 0.012, 8, 128),
+      new THREE.MeshBasicMaterial({ color: 0x8a6a3a, transparent: true, opacity: 0.4 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.012;
+    scene.add(ring);
+  });
+
+  /* ================= 盒子 ================= */
+  var boxGroup = new THREE.Group();
+  scene.add(boxGroup);
+
+  var woodMat = new THREE.MeshStandardMaterial({
+    color: 0x2b1216, roughness: 0.52, metalness: 0.22
+  });
+  var woodDark = new THREE.MeshStandardMaterial({
+    color: 0x1f0d10, roughness: 0.55, metalness: 0.25
+  });
+  var trimMat = new THREE.LineBasicMaterial({
+    color: 0x9a7a3f, transparent: true, opacity: 0.65
+  });
+
+  var bodyMeshes = [];
+  function panel(w, h, d, x, y, z) {
+    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    bodyMeshes.push(m);
+    boxGroup.add(m);
+    var trim = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), trimMat);
+    trim.position.copy(m.position);
+    boxGroup.add(trim);
+    return m;
+  }
+  // 底
+  var base = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 2.0), woodDark);
+  base.position.y = 0.08;
+  base.castShadow = true; base.receiveShadow = true;
+  bodyMeshes.push(base);
+  boxGroup.add(base);
+  var baseTrim = new THREE.LineSegments(new THREE.EdgesGeometry(base.geometry), trimMat);
+  baseTrim.position.set(0, 0.08, 0);
+  boxGroup.add(baseTrim);
+  // 四壁
+  panel(2.0, 1.84, 0.14, 0, 1.08,  0.93);
+  panel(2.0, 1.84, 0.14, 0, 1.08, -0.93);
+  panel(1.72, 1.84, 0.14,  0.93, 1.08, 0);
+  panel(1.72, 1.84, 0.14, -0.93, 1.08, 0);
+
+  // 盒内微光底
+  var innerGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 0.03, 1.55),
+    new THREE.MeshBasicMaterial({ color: 0x9a7bff, transparent: true, opacity: 0.1 })
+  );
+  innerGlow.position.y = 0.18;
+  boxGroup.add(innerGlow);
+
+  // 核心光球
+  var core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.2, 32, 32),
+    new THREE.MeshBasicMaterial({ color: 0xcdbcff })
+  );
+  core.position.y = 0.5;
+  boxGroup.add(core);
+
+  var glowTex = makeGlowTexture(0.9, 0.7, 1.0);
+  var coreGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false,
+    transparent: true, opacity: 0.7
+  }));
+  coreGlow.position.y = 0.5;
+  coreGlow.scale.setScalar(1.5);
+  boxGroup.add(coreGlow);
+
+  // 盖子（铰链在盒后上沿）
+  var lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 2.0, -1.0);
+  boxGroup.add(lidPivot);
+  var lid = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.14, 2.0), woodMat);
+  lid.position.set(0, -0.07, 1.0);
+  lid.castShadow = true;
+  lid.receiveShadow = true;
+  lidPivot.add(lid);
+  var lidTrim = new THREE.LineSegments(new THREE.EdgesGeometry(lid.geometry), trimMat);
+  lidTrim.position.set(0, -0.07, 1.0);
+  lidPivot.add(lidTrim);
+  // 顶钮
+  var knob = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.085, 0.11, 16),
+    new THREE.MeshStandardMaterial({ color: 0x9a7a3f, roughness: 0.3, metalness: 0.85 })
+  );
+  knob.position.set(0, 0.115, 0.88);
+  knob.castShadow = true;
+  lid.add(knob);
+
+  /* ================= 雾粒子 ================= */
+  function makeGlowTexture(r, g, b) {
+    var c = document.createElement('canvas');
+    c.width = c.height = 128;
+    var ctx = c.getContext('2d');
+    var grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.18, 'rgba(' + r + ',' + g + ',' + b + ',0.85)');
+    grad.addColorStop(0.5, 'rgba(' + r + ',' + g + ',' + b + ',0.28)');
+    grad.addColorStop(1.0, 'rgba(' + r + ',' + g + ',' + b + ',0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  }
+  var fogTex = makeGlowTexture(0.72, 0.7, 1.0);
+
+  var positions = new Float32Array(FOG_N * 3);
+  var colors = new Float32Array(FOG_N * 3);
+  var fogGeo = new THREE.BufferGeometry();
+  fogGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  fogGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  var fogMat = new THREE.PointsMaterial({
+    size: 0.34, map: fogTex, vertexColors: true,
+    transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  var fog = new THREE.Points(fogGeo, fogMat);
+  fog.frustumCulled = false;
+  scene.add(fog);
+
+  // 地面假反射
+  var mirrorGeo = fogGeo.clone();
+  var mirror = new THREE.Points(mirrorGeo, fogMat.clone());
+  mirror.material.opacity = 0;
+  mirror.frustumCulled = false;
+  scene.add(mirror);
+
+  /* ================= 粒子数据 ================= */
+  var P = [];
+  var cWhite = new THREE.Color(1.0, 0.98, 0.9);
+  var cPurple = new THREE.Color(0.72, 0.66, 1.0);
+  var cCyan = new THREE.Color(0.45, 0.72, 1.0);
+  var tmpC = new THREE.Color();
+
+  for (var i = 0; i < FOG_N; i++) {
+    // 盒内收拢位置
+    var bx = (Math.random() * 2 - 1) * 0.72;
+    var by = 0.35 + Math.random() * 1.35;
+    var bz = (Math.random() * 2 - 1) * 0.72;
+
+    // 团状位置：椭球 + 中心密集
+    var u = Math.random() * 2 - 1, v = Math.random() * 2 - 1, w = Math.random() * 2 - 1;
+    var len = Math.sqrt(u * u + v * v + w * w) || 1;
+    u /= len; v /= len; w /= len;
+    var rad = Math.pow(Math.random(), 0.62);
+    var rx = u * rad * 1.35, ry = v * rad * 1.02, rz = w * rad * 1.15;
+    rx += (Math.random() - 0.5) * 0.4;
+    ry += (Math.random() - 0.5) * 0.4;
+    rz += (Math.random() - 0.5) * 0.4;
+
+    // 颜色：中心白 → 中层淡紫 → 外缘青
+    var t2 = Math.min(1, rad * 1.35);
+    tmpC.copy(cWhite).lerp(cPurple, THREE.MathUtils.clamp(t2 * 1.4, 0, 1));
+    if (t2 > 0.62) tmpC.lerp(cCyan, (t2 - 0.62) / 0.38);
+    var shade = 0.72 + Math.random() * 0.28;
+
+    var p = {
+      box: new THREE.Vector3(bx, by, bz),
+      rest: new THREE.Vector3(rx, FOG_CY + ry, rz),
+      col: tmpC.clone().multiplyScalar(shade),
+      ph1: Math.random() * Math.PI * 2,
+      ph2: Math.random() * Math.PI * 2,
+      spd1: 0.4 + Math.random() * 0.6,
+      spd2: 0.25 + Math.random() * 0.35,
+      amp: (0.05 + Math.random() * 0.11) * (0.45 + rad),
+      delayO: (1 - by / 1.7) * 0.25 + Math.random() * 0.2,
+      delayC: 0,
+      outS: null, inS: null, startPos: new THREE.Vector3()
+    };
+    // 涌出曲线预采样
+    var mouth = new THREE.Vector3(bx * 0.2, 2.3 + Math.random() * 0.35, bz * 0.2);
+    var over = new THREE.Vector3(rx * 1.04, FOG_CY + ry * 1.04, rz * 1.04);
+    p.outS = sampleCurve(new THREE.CatmullRomCurve3(
+      [p.box, mouth, over, p.rest], false, 'centripetal'));
+    P.push(p);
+  }
+
+  function sampleCurve(curve, n) {
+    n = n || SAMPLES;
+    var arr = new Float32Array((n + 1) * 3);
+    var v = new THREE.Vector3();
+    for (var i = 0; i <= n; i++) {
+      curve.getPoint(i / n, v);
+      arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z;
+    }
+    return arr;
+  }
+
+  /* ================= 缓动 ================= */
+  function easeInOutCubic(t) {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+  function easeInCubic(t) { return t * t * t; }
+  function clamp01(t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
+
+  /* ================= 轨道相机（自制） ================= */
+  var camState = {
+    theta: 0.72, phi: 1.02, dist: 7.4,
+    target: new THREE.Vector3(0, 1.05, 0),
+    thetaV: 0, phiV: 0,
+    autoRotate: true
+  };
+  function applyCam() {
+    var s = camState;
+    var sp = Math.sin(s.phi), cp = Math.cos(s.phi);
+    camera.position.set(
+      s.target.x + s.dist * sp * Math.sin(s.theta),
+      s.target.y + s.dist * cp,
+      s.target.z + s.dist * sp * Math.cos(s.theta)
+    );
+    camera.lookAt(s.target);
+  }
+  applyCam();
+
+  /* ================= 指针交互 ================= */
+  var pointer = { x: 0, y: 0, down: false, moved: 0, t0: 0,
+                  lastX: 0, lastY: 0, twoTouch: false, lastPinch: 0 };
+  var raycaster = new THREE.Raycaster();
+  var hitMeshes = [lid].concat(bodyMeshes);
+  var hovered = false;
+
+  renderer.domElement.addEventListener('pointerdown', function (e) {
+    pointer.down = true; pointer.moved = 0; pointer.t0 = performance.now();
+    pointer.lastX = e.clientX; pointer.lastY = e.clientY;
+    if (e.pointerType === 'touch' && e.currentTarget.setPointerCapture) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  });
+
+  renderer.domElement.addEventListener('pointermove', function (e) {
+    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+    if (pointer.down) {
+      var dx = e.clientX - pointer.lastX, dy = e.clientY - pointer.lastY;
+      pointer.moved += Math.abs(dx) + Math.abs(dy);
+      pointer.lastX = e.clientX; pointer.lastY = e.clientY;
+      camState.autoRotate = false;
+      camState.theta -= dx * 0.005;
+      camState.phi = clamp01(camState.phi - dy * 0.005) * 1.2 + 0.22;
+    } else {
+      updateHover();
+    }
+  });
+
+  ['pointerup', 'pointercancel'].forEach(function (ev) {
+    renderer.domElement.addEventListener(ev, function (e) {
+      if (!pointer.down) return;
+      pointer.down = false;
+      var quick = performance.now() - pointer.t0 < 400 && pointer.moved < 6;
+      if (quick && e.pointerType !== 'touch') tryClick(e);
+      if (e.pointerType === 'touch' && quick) tryClick(e);
+    });
+  });
+
+  renderer.domElement.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    camState.dist = clamp01((camState.dist * (1 + e.deltaY * 0.0012) - 3.4) / 6.6) * 6.6 + 3.4;
+  }, { passive: false });
+
+  function updateHover() {
+    raycaster.setFromCamera(new THREE.Vector2(pointer.x, pointer.y), camera);
+    var hit = raycaster.intersectObjects(hitMeshes, false).length > 0;
+    var interactive = state === 'closed' || state === 'open';
+    if (hit && interactive && !hovered) {
+      hovered = true;
+      renderer.domElement.style.cursor = 'pointer';
+      hintEl.classList.add('live');
+    } else if ((!hit || !interactive) && hovered) {
+      hovered = false;
+      renderer.domElement.style.cursor = 'grab';
+      if (state !== 'closed' && state !== 'open') hintEl.classList.remove('live');
+    }
+  }
+
+  function tryClick(e) {
+    raycaster.setFromCamera(
+      new THREE.Vector2(
+        (e.clientX / window.innerWidth) * 2 - 1,
+        -(e.clientY / window.innerHeight) * 2 + 1),
+      camera);
+    if (raycaster.intersectObjects(hitMeshes, false).length > 0) toggle();
+  }
+
+  /* ================= 状态机 ================= */
+  var hintEl = document.getElementById('hint');
+  var HINTS = {
+    closed: '轻触匣身 · 启封',
+    opening: '雾气弥散',
+    open: '轻触匣身 · 收纳',
+    collecting: '雾气归匣',
+    closing: '重封'
+  };
+
+  function toggle() {
+    if (state === 'closed') setState('opening');
+    else if (state === 'open') setState('collecting');
+  }
+
+  function setState(s) {
+    state = s; stateT = 0;
+    hintEl.textContent = HINTS[s];
+    hintEl.classList.remove('fade');
+    void hintEl.offsetWidth; // 重启动画
+    hintEl.classList.add('fade');
+    if (s === 'open' || s === 'closed') hintEl.classList.add('live'); else hintEl.classList.remove('live');
+    if (s === 'collecting') {
+      // 冻结每个粒子的当前起点，生成吸入曲线
+      var axis = new THREE.Vector3(0, 2.0, 0), up = new THREE.Vector3(0, 1, 0);
+      for (var i = 0; i < FOG_N; i++) {
+        var p = P[i], h;
+        p.startPos.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+        h = new THREE.Vector3(p.startPos.x - axis.x, 0, p.startPos.z - axis.z);
+        var r = h.length();
+        var tangent = (r > 0.001)
+          ? new THREE.Vector3().crossVectors(h, up).normalize()
+          : new THREE.Vector3(1, 0, 0);
+        var dir = Math.random() < 0.5 ? 1 : -1;
+        var p1 = axis.clone().addScaledVector(tangent, r * 0.95 * dir).add(
+          new THREE.Vector3(0, 0.18, 0));
+        var p2 = new THREE.Vector3(
+          (Math.random() * 2 - 1) * 0.28, 1.45, (Math.random() * 2 - 1) * 0.28);
+        p.inS = sampleCurve(new THREE.CatmullRomCurve3(
+          [p.startPos.clone(), p1, p2, p.box], false, 'centripetal'));
+        p.delayC = clamp01((r + Math.abs(p.startPos.y - 2.0)) * 0.15) * 0.55
+                 + Math.random() * 0.12;
+      }
+    }
+  }
+
+  /* ================= 每帧更新 ================= */
+  var clock = new THREE.Clock();
+  var elapsed = 0;
+  var _v = new THREE.Vector3();
+  var _rest = new THREE.Vector3();
+  var _tmp = new THREE.Vector3();
+
+  var _turb = { x: 0, y: 0, z: 0 };
+  function turb(p, t, k) {
+    // k：湍流强度系数（涌出过程渐强）；写入全局缓冲避免每帧分配
+    _turb.x = (Math.sin(t * p.spd1 + p.ph1) * p.amp
+          + Math.cos(t * p.spd2 * 0.7 + p.ph2) * p.amp * 0.6) * k;
+    _turb.y = (Math.sin(t * p.spd1 * 0.8 + p.ph2) * p.amp * 0.8
+          + Math.sin(t * p.spd2 + p.ph1 * 1.3) * p.amp * 0.5) * k;
+    _turb.z = (Math.cos(t * p.spd1 * 0.9 + p.ph2 * 1.1) * p.amp
+          + Math.sin(t * p.spd2 * 1.1 + p.ph1) * p.amp * 0.7) * k;
+    return _turb;
+  }
+
+  function sampleArr(arr, t, out) {
+    var n = SAMPLES;
+    var f = clamp01(t) * n;
+    var i0 = Math.floor(f), i1 = Math.min(i0 + 1, n);
+    var frac = f - i0;
+    out.x = arr[i0 * 3] + (arr[i1 * 3] - arr[i0 * 3]) * frac;
+    out.y = arr[i0 * 3 + 1] + (arr[i1 * 3 + 1] - arr[i0 * 3 + 1]) * frac;
+    out.z = arr[i0 * 3 + 2] + (arr[i1 * 3 + 2] - arr[i0 * 3 + 2]) * frac;
+  }
+
+  function updateFog(t, dt) {
+    stateT += dt;
+    var i, p, prog, o, r, s;
+
+    if (state === 'open') {
+      var breath = 1 + 0.05 * Math.sin(t * 0.45);
+      var rot = t * 0.05;
+      var cosR = Math.cos(rot), sinR = Math.sin(rot);
+      for (i = 0; i < FOG_N; i++) {
+        p = P[i];
+        r = p.rest;
+        var dx = (r.x) * breath, dy = (r.y - FOG_CY) * breath, dz = (r.z) * breath;
+        var rx = dx * cosR + dz * sinR, rz = -dx * sinR + dz * cosR;
+        o = turb(p, t, 1);
+        positions[i * 3] = rx + o.x;
+        positions[i * 3 + 1] = FOG_CY + dy + o.y;
+        positions[i * 3 + 2] = rz + o.z;
+      }
+    } else if (state === 'opening') {
+      for (i = 0; i < FOG_N; i++) {
+        p = P[i];
+        prog = easeOutCubic(clamp01((stateT - p.delayO) / (OUT_DUR - p.delayO)));
+        sampleArr(p.outS, prog, _v);
+        o = turb(p, t, prog);
+        positions[i * 3] = _v.x + o.x;
+        positions[i * 3 + 1] = _v.y + o.y;
+        positions[i * 3 + 2] = _v.z + o.z;
+      }
+    } else if (state === 'collecting') {
+      for (i = 0; i < FOG_N; i++) {
+        p = P[i];
+        prog = easeInCubic(clamp01((stateT - p.delayC) / CURVE_DUR));
+        sampleArr(p.inS, prog, _v);
+        positions[i * 3] = _v.x;
+        positions[i * 3 + 1] = _v.y;
+        positions[i * 3 + 2] = _v.z;
+      }
+    }
+    // closed / closing：粒子保持盒内位置
+
+    // 镜像组同步
+    var mp = mirrorGeo.attributes.position.array;
+    for (i = 0; i < FOG_N * 3; i += 3) {
+      mp[i] = positions[i];
+      mp[i + 1] = -positions[i + 1];
+      mp[i + 2] = positions[i + 2];
+    }
+    fogGeo.attributes.position.needsUpdate = true;
+    mirrorGeo.attributes.position.needsUpdate = true;
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    var dt = Math.min(clock.getDelta(), 0.05);
+    var t = clock.elapsedTime;
+    elapsed = t;
+
+    /* 状态推进 */
+    if (state === 'opening' && stateT > OUT_DUR + 0.35) setState('open');
+    else if (state === 'collecting' && stateT > CURVE_DUR + 0.75) setState('closing');
+    else if (state === 'closing' && stateT > 1.0) setState('closed');
+
+    /* 盖子 */
+    var lidProg = 0;
+    if (state === 'opening') lidProg = easeInOutCubic(clamp01(stateT / 1.3));
+    else if (state === 'closing') lidProg = 1 - easeInOutCubic(clamp01(stateT / 1.0));
+    else if (state === 'open' || state === 'collecting') lidProg = 1;
+    lidPivot.rotation.x = LID_OPEN * lidProg;
+
+    /* 材质与灯光 */
+    var fop = fogMat.opacity;
+    var targetOp = state === 'closed' ? 0 :
+      state === 'opening' ? clamp01(stateT / 1.0) * 0.92 :
+      state === 'open' ? 0.92 :
+      state === 'collecting' ? 0.92 * (1 - 0.5 * clamp01(stateT / (CURVE_DUR + 0.75))) :
+      0.12; // closing
+    fogMat.opacity += (targetOp - fop) * Math.min(1, dt * 8);
+    mirror.material.opacity = fogMat.opacity * 0.26;
+
+    var li = coreLight.intensity;
+    var targetLi = state === 'closed' ? 0.15 :
+      state === 'opening' ? 2.6 : state === 'open' ? 2.6 :
+      state === 'collecting' ? 0.15 + (1 - clamp01(stateT / (CURVE_DUR + 0.75))) * 2.45 :
+      0.15;
+    coreLight.intensity += (targetLi - li) * Math.min(1, dt * 4);
+
+    innerGlow.material.opacity = state === 'closed' ? 0.1 :
+      (state === 'opening' || state === 'open') ? 0.45 :
+      state === 'collecting' ? 0.45 * (1 - clamp01(stateT / (CURVE_DUR + 0.75))) : 0.12;
+
+    var pulse = 1 + 0.18 * Math.sin(t * 1.6);
+    coreGlow.scale.setScalar(1.5 * pulse * (0.35 + 0.65 * (targetLi / 2.6)));
+    coreGlow.material.opacity = 0.2 + 0.55 * (targetLi / 2.6);
+
+    updateFog(t, dt);
+
+    /* 相机 */
+    camState.theta += camState.thetaV;
+    camState.phi = clamp01(camState.phi + camState.phiV) * 1.2 + 0.22;
+    if (camState.autoRotate) camState.theta += 0.0007;
+    camState.thetaV *= 0.92; camState.phiV *= 0.92;
+    applyCam();
+
+    renderer.render(scene, camera);
+  }
+
+  /* ================= 启动 ================= */
+  window.addEventListener('resize', function () {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // 初始粒子位置写入盒内
+  for (var k = 0; k < FOG_N; k++) {
+    positions[k * 3] = P[k].box.x;
+    positions[k * 3 + 1] = P[k].box.y;
+    positions[k * 3 + 2] = P[k].box.z;
+    colors[k * 3] = P[k].col.r;
+    colors[k * 3 + 1] = P[k].col.g;
+    colors[k * 3 + 2] = P[k].col.b;
+  }
+  fogGeo.attributes.color.needsUpdate = true;
+
+  // 测试钩子
+  window.__fog = {
+    state: function () { return state; },
+    toggle: function () { toggle(); },
+    count: FOG_N,
+    lidAngle: function () { return lidPivot.rotation.x; },
+    lidWorldY: function () {
+      var v = new THREE.Vector3();
+      lid.getWorldPosition(v);
+      return { x: v.x, y: v.y, z: v.z };
+    },
+    fogOpacity: function () { return fogMat.opacity; }
+  };
+
+  animate();
+})();
+</script>
+</body>
+</html>
