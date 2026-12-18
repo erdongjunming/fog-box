@@ -11,3 +11,7 @@
 当前最新版（含启封 splash、header、toast UI）在桌面：`雾匣.html`（单文件自包含）。
 
 原文件仍保留在各自原始目录，未移动。
+
+
+---
+第三方组件许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
